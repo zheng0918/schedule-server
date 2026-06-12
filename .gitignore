@@ -1,0 +1,11 @@
+target/
+build/
+.gradle/
+.idea/
+*.iml
+.env
+*.local
+*.log
+logs/
+.DS_Store
+Thumbs.db
