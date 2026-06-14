@@ -27,7 +27,8 @@
 
 1. [`.claude/rules/java-backend-mybatis-plus.md`](./.claude/rules/java-backend-mybatis-plus.md) — 技术栈与目录结构强约束
 2. [`.claude/rules/backend-code-generation.md`](./.claude/rules/backend-code-generation.md) — 代码生成规则
-3. [`.claude/rules/backend-validation.md`](./.claude/rules/backend-validation.md) — 生成后必须执行的校验
+3. [`.claude/rules/backend-comments.md`](./.claude/rules/backend-comments.md) — 注释规范（类 / 方法 / 字段 / SQL / DDL / 配置）
+4. [`.claude/rules/backend-validation.md`](./.claude/rules/backend-validation.md) — 生成后必须执行的校验
 
 冲突解决顺序：**用户明确指令 > spec 文档 > 本 CLAUDE.md > `.claude/rules/` 规则文档 > 默认行为**。
 
@@ -64,7 +65,10 @@
 
 ### 4.2 修改代码后
 - **必须执行 `.claude/rules/backend-validation.md` 中的全部校验命令**
-- 校验包括禁止项扫描（JPA/Hibernate 等关键字）与必须项检查（`BaseMapper`、`IService`、`@MapperScan` 等）
+- 校验包括：
+  - 禁止项扫描（JPA/Hibernate 等关键字）
+  - 必须项检查（`BaseMapper`、`IService`、`@MapperScan` 等）
+  - **注释覆盖检查**（依据 [`.claude/rules/backend-comments.md`](./.claude/rules/backend-comments.md)：类 / public 方法 / 实体字段 / 自定义 SQL / 新增表的 PG `COMMENT ON` / yml 凭证项等都必须有注释）
 - 校验未通过禁止结束任务
 
 ### 4.3 冲突处理
@@ -96,3 +100,5 @@
 - 禁止返回敏感字段（`password`、`token`、`secret`、`salt`、`deleted` 等）
 - 禁止生成无边界的全表查询
 - 禁止把 Entity 当作复杂请求体，除非用户明确要求
+- **禁止新增类 / public 方法 / Entity 字段 / 自定义 SQL / 新表 / yml 配置项时不写注释**（详见 [`.claude/rules/backend-comments.md`](./.claude/rules/backend-comments.md)）
+- **禁止修改已应用过的 Flyway V*.sql 文件**（即便只是加注释；需补注释时新增 `V{n+1}__schema_comments.sql`）

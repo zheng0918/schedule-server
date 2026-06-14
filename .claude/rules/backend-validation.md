@@ -98,19 +98,98 @@ $dirs | ForEach-Object {
 
 ---
 
-## 4. 校验执行流程（强制顺序）
+## 4. 注释覆盖检查（依据 [`backend-comments.md`](./backend-comments.md)）
+
+> 注释规范是与代码并行的硬约束，不允许"功能能跑就行"。本节用脚本兜底常见缺失，
+> 复杂场景（WHY 是否充分、是否漂移）由人工/Code Review 把关。
+
+### 4.1 必须项
+
+| 检查项 | 要求 |
+|---|---|
+| 类 Javadoc | `entity/` `mapper/` `dto/` `vo/` `service/` `service/impl/` `controller/` `config/` `common/**` 下每个 `public` 类 / `interface` / `record` / `enum` 都必须有 `/** ... */` 块注释 |
+| 字段注释 | `entity/` `dto/` `vo/` `config/` 下每个非 static 字段 / record 组件都必须有 `/** ... */` 注释 |
+| 方法注释 | `service/` `service/impl/` `controller/` `mapper/` 中每个 `public` 方法都必须有 Javadoc（构造器与 `@Override` 短方法可省略） |
+| 自定义 SQL | `@Select` / `@Update` / `@Insert` / XML statement 上方必须有方法 Javadoc 描述用途、SQL 方言、关键 join / where |
+| 新建表 | `V*__*.sql` 中若含 `CREATE TABLE`，同文件必须有对应 `COMMENT ON TABLE` 与每个字段的 `COMMENT ON COLUMN` |
+| 迁移文件头 | 每个新增 `V*__*.sql` 必须以 `-- ` 注释块开头，说明目的 + 是否破坏性 + 是否幂等 |
+| yml 凭证 | 包含 `secret` / `password` / `api-key` / `apiKey` / `appid` 的 key 必须有"绝不输出日志/响应体"或"环境变量覆盖"提示 |
+| pom 依赖 | 每个 `<dependency>` 必须有 `<!-- ... -->` 说明引入原因 |
+
+### 4.2 推荐扫描命令（Windows PowerShell）
+
+```powershell
+# 1) 没有 Javadoc 的 public class / interface / record / enum（应为空）
+Get-ChildItem -Recurse -Path src\main\java\com\schedule -Include *.java |
+  ForEach-Object {
+    $text = Get-Content $_.FullName -Raw
+    if ($text -match '(?m)^public\s+(class|interface|record|enum)\s+\w+' `
+        -and $text -notmatch '/\*\*[\s\S]*?\*/\s*(?:@\w+(?:\([^)]*\))?\s*)*public\s+(class|interface|record|enum)') {
+      "MISS Javadoc: $($_.FullName)"
+    }
+  }
+
+# 2) 新建表迁移缺 COMMENT ON（应为空）
+Get-ChildItem -Recurse -Path src\main\resources\db\migration -Include V*.sql |
+  ForEach-Object {
+    $text = Get-Content $_.FullName -Raw
+    if ($text -match 'CREATE\s+TABLE' -and $text -notmatch 'COMMENT\s+ON\s+TABLE') {
+      "MISS COMMENT ON: $($_.FullName)"
+    }
+  }
+
+# 3) yml 凭证项缺脱敏提示（应为空）
+Select-String -Path src\main\resources\application.yml -Pattern 'secret|password|api-key|apiKey|appid' |
+  ForEach-Object {
+    $line = $_.LineNumber
+    $ctx = Get-Content $_.Path | Select-Object -Index ($line - 3)..($line - 1)
+    if ($ctx -notmatch '环境变量|日志|响应体|敏感') {
+      "MISS secret hint at line $line of $($_.Path)"
+    }
+  }
+
+# 4) 未应用迁移文件头注释（应为空）
+Get-ChildItem -Recurse -Path src\main\resources\db\migration -Include V*.sql |
+  ForEach-Object {
+    $first = (Get-Content $_.FullName -First 1)
+    if ($first -notmatch '^\s*--') {
+      "MISS header comment: $($_.FullName)"
+    }
+  }
+```
+
+### 4.3 推荐扫描命令（Linux / macOS / Git Bash）
+
+```bash
+# 1) 缺类 Javadoc 的 .java 文件（人工抽查，输出疑似命中文件名）
+grep -RL "/\*\*" src/main/java/com/schedule \
+  --include="*.java" | xargs -I{} sh -c 'grep -l "^public " "{}" 2>/dev/null' | sort -u
+
+# 2) 新表迁移缺 COMMENT ON
+for f in $(grep -lE "CREATE[[:space:]]+TABLE" src/main/resources/db/migration/V*.sql); do
+  grep -q "COMMENT ON TABLE" "$f" || echo "MISS COMMENT ON: $f"
+done
+
+# 3) yml 凭证脱敏提示（人工抽查附近 3 行）
+grep -nE "(secret|password|api-key|apiKey|appid)" src/main/resources/application.yml
+```
+
+---
+
+## 5. 校验执行流程（强制顺序）
 
 1. **执行第 3 节的禁止项扫描**——如有命中：**立即停止**，回到代码生成阶段修复后再来
 2. **执行第 3 节的必须项扫描**——任何一项未命中：补齐缺失代码或目录
 3. **执行 Controller 误注入 Mapper 扫描**——若命中：将 Mapper 注入下沉至 ServiceImpl
 4. **执行敏感字段扫描**——若 VO 中命中：移除字段或改用脱敏字段
-5. **执行目录存在性检查**——缺目录则补建
-6. **执行 `mvn -q -DskipTests compile`**（推荐）确保编译通过
-7. 全部通过后再向用户汇报"已完成"
+5. **执行第 4 节的注释覆盖扫描**——任何缺失：按 [`backend-comments.md`](./backend-comments.md) 补齐后重跑
+6. **执行目录存在性检查**——缺目录则补建
+7. **执行 `mvn -q -DskipTests compile`**（推荐）确保编译通过
+8. 全部通过后再向用户汇报"已完成"
 
 ---
 
-## 5. 校验失败处理
+## 6. 校验失败处理
 
 - **禁止**通过删除 / 屏蔽 / 注释代码绕过校验
 - **禁止**为通过校验而在 VO 中重命名敏感字段（如 `password` → `pwd`），必须实际剔除

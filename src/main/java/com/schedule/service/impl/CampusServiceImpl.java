@@ -18,6 +18,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+/**
+ * {@link CampusService} 实现：校区 CRUD，所有方法按 user_id 做权限隔离。
+ *
+ * <p>同名约束依赖数据库唯一键 {@code uk_campus_user_name}：捕获 {@link DuplicateKeyException}
+ * 翻译为 {@code NAME_DUPLICATE}，避免业务层先查后写的竞态。
+ */
 @Service
 @RequiredArgsConstructor
 public class CampusServiceImpl extends ServiceImpl<CampusMapper, Campus> implements CampusService {
@@ -43,6 +49,7 @@ public class CampusServiceImpl extends ServiceImpl<CampusMapper, Campus> impleme
         try {
             save(campus);
         } catch (DuplicateKeyException e) {
+            // 同用户重名：由 DB 唯一键兜底，翻译为业务错误码。
             throw new BizException(ErrorCode.NAME_DUPLICATE);
         }
         return getByUser(userId, campus.getId());
@@ -67,6 +74,7 @@ public class CampusServiceImpl extends ServiceImpl<CampusMapper, Campus> impleme
     @Transactional(rollbackFor = Exception.class)
     public void delete(long userId, long id) {
         requireOwned(userId, id);
+        // 校区下仍有班级则禁删；前端需先把班级迁走或删掉。
         long inUse = klassMapper.selectCount(Wrappers.<Klass>lambdaQuery().eq(Klass::getCampusId, id));
         if (inUse > 0) {
             throw new BizException(ErrorCode.CAMPUS_IN_USE);
@@ -79,6 +87,9 @@ public class CampusServiceImpl extends ServiceImpl<CampusMapper, Campus> impleme
         return toVO(requireOwned(userId, id));
     }
 
+    /**
+     * 校验校区存在且归属当前用户；不通过统一抛 NOT_FOUND（不区分"不存在"与"无权限"以避免侧信道）。
+     */
     private Campus requireOwned(long userId, long id) {
         Campus campus = getById(id);
         if (campus == null || !campus.getUserId().equals(userId)) {

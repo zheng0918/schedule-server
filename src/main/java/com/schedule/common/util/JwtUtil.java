@@ -13,9 +13,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.UUID;
 
+/**
+ * JWT 签发与解析工具（HMAC-SHA 签名）。
+ *
+ * <p>关键字段约定：
+ * <ul>
+ *   <li>{@code sub}（subject） —— 用户 ID（字符串形式存储）</li>
+ *   <li>{@code jti} —— UUID，用于登出黑名单 key（{@code auth:jwt:blacklist:{jti}}）</li>
+ *   <li>{@code exp} —— 过期时刻，由构造时的 {@code expireSeconds} 决定</li>
+ * </ul>
+ *
+ * <p>不持有 Spring 注解：由 {@code AuthConfig} 显式 new 出 Bean，方便单元测试直接 new。
+ */
 public class JwtUtil {
 
+    /** 由密钥字符串派生的 SecretKey，jjwt 据此选择 HS256/HS384/HS512。 */
     private final SecretKey key;
+
+    /** 默认过期时长（秒），用于 LoginVO 反馈给前端。 */
     @Getter
     private final long expireSeconds;
 
@@ -24,6 +39,9 @@ public class JwtUtil {
         this.expireSeconds = expireSeconds;
     }
 
+    /**
+     * 为指定用户签发一个新的 JWT。每次签发都会生成新的 jti，确保不同会话能独立加黑名单。
+     */
     public String issue(long userId) {
         Date now = new Date();
         Date expiresAt = new Date(now.getTime() + expireSeconds * 1000);
@@ -36,6 +54,9 @@ public class JwtUtil {
             .compact();
     }
 
+    /**
+     * 解析并校验签名 / 过期；任何异常统一翻译成 UNAUTHORIZED，避免泄露细节。
+     */
     public Parsed parse(String token) {
         try {
             Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
@@ -45,6 +66,13 @@ public class JwtUtil {
         }
     }
 
+    /**
+     * 解析结果。
+     *
+     * @param userId 用户 ID
+     * @param jti JWT 唯一标识，登出黑名单使用
+     * @param expiresAtMs 过期时刻（毫秒），用于计算黑名单 TTL
+     */
     public record Parsed(long userId, String jti, long expiresAtMs) {
     }
 }

@@ -1,55 +1,83 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Schedule-Server 后端构建文件。
+  - Spring Boot 3.2.5 + Java 17。
+  - ORM 唯一指定 MyBatis-Plus（spring-boot3-starter 与 Boot 3 兼容版本）。
+  - Lombok 仅用作编译期注解处理器（provided 作用域）。
+  - Flyway + PostgreSQL 驱动负责数据库迁移与连接。
+-->
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
+
+  <!-- Spring Boot 父 POM 统一版本管理，子模块按需引入 starter。 -->
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
     <version>3.2.5</version>
     <relativePath/>
   </parent>
+
   <groupId>com.schedule</groupId>
   <artifactId>schedule-server</artifactId>
   <version>0.1.0</version>
   <name>schedule-server</name>
+
   <properties>
+    <!-- 项目语言 / 三方库统一版本声明。 -->
     <java.version>17</java.version>
     <jjwt.version>0.12.5</jjwt.version>
     <mybatis-plus.version>3.5.7</mybatis-plus.version>
     <lombok.version>1.18.32</lombok.version>
   </properties>
+
   <dependencies>
+    <!-- Web 入口：MVC + 嵌入式 Tomcat。 -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
+
+    <!-- Bean Validation：DTO 上 @Valid / @NotBlank 等都依赖它。 -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-validation</artifactId>
     </dependency>
+
+    <!-- MyBatis-Plus（Spring Boot 3 适配版本）。项目唯一 ORM。 -->
     <dependency>
       <groupId>com.baomidou</groupId>
       <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
       <version>${mybatis-plus.version}</version>
     </dependency>
+
+    <!-- Lombok（编译期生成 getter/setter/构造器等），不打入运行时依赖。 -->
     <dependency>
       <groupId>org.projectlombok</groupId>
       <artifactId>lombok</artifactId>
       <version>${lombok.version}</version>
       <scope>provided</scope>
     </dependency>
+
+    <!-- Redis：缓存 access_token / JWT 黑名单 / AI 撤销快照。 -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-data-redis</artifactId>
     </dependency>
+
+    <!-- Flyway：应用启动时跑 db/migration 下的 V*.sql。 -->
     <dependency>
       <groupId>org.flywaydb</groupId>
       <artifactId>flyway-core</artifactId>
     </dependency>
+
+    <!-- PostgreSQL JDBC 驱动。runtime 即可，业务代码不直接引用类型。 -->
     <dependency>
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>
       <scope>runtime</scope>
     </dependency>
+
+    <!-- JJWT：JWT 签发与解析。api 是编译期 API，impl + jackson 运行时实现。 -->
     <dependency>
       <groupId>io.jsonwebtoken</groupId>
       <artifactId>jjwt-api</artifactId>
@@ -67,14 +95,18 @@
       <version>${jjwt.version}</version>
       <scope>runtime</scope>
     </dependency>
+
+    <!-- 单元测试基础设施（JUnit 5 / Mockito / AssertJ 等），test 作用域。 -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
+
   <build>
     <plugins>
+      <!-- 打可执行 jar：mvn package 出来的 jar 可直接 java -jar 运行。 -->
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>

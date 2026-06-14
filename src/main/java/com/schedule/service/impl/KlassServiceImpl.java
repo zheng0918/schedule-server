@@ -20,6 +20,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+/**
+ * {@link KlassService} 实现：班级 CRUD。
+ *
+ * <p>列表和详情走 {@code KlassMapper} 自定义 join 查询，一次拿到校区名避免 N+1。
+ * 删除前检查班级下是否仍有 schedule 行，是则禁删。
+ */
 @Service
 @RequiredArgsConstructor
 public class KlassServiceImpl extends ServiceImpl<KlassMapper, Klass> implements KlassService {
@@ -75,6 +81,7 @@ public class KlassServiceImpl extends ServiceImpl<KlassMapper, Klass> implements
     @Transactional(rollbackFor = Exception.class)
     public void delete(long userId, long id) {
         requireOwned(userId, id);
+        // 班级下仍有 schedule 时禁删；前端要么改课表的班级，要么先删 schedule。
         long inUse = scheduleMapper.selectCount(Wrappers.<Schedule>lambdaQuery().eq(Schedule::getKlassId, id));
         if (inUse > 0) {
             throw new BizException(ErrorCode.KLASS_IN_USE);
@@ -91,6 +98,7 @@ public class KlassServiceImpl extends ServiceImpl<KlassMapper, Klass> implements
         return rowToVO(row);
     }
 
+    /** 校验班级存在且属于当前用户。 */
     private Klass requireOwned(long userId, long id) {
         Klass klass = getById(id);
         if (klass == null || !klass.getUserId().equals(userId)) {
@@ -99,6 +107,7 @@ public class KlassServiceImpl extends ServiceImpl<KlassMapper, Klass> implements
         return klass;
     }
 
+    /** 校验请求的 campusId 存在且属于当前用户，避免跨用户挂班级。 */
     private void requireCampus(long userId, long campusId) {
         long count = campusMapper.selectCount(Wrappers.<Campus>lambdaQuery()
             .eq(Campus::getId, campusId)

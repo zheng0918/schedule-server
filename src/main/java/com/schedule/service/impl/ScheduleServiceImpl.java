@@ -18,11 +18,20 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.List;
 
+/**
+ * {@link ScheduleService} 实现：课表的日历查询与单条 CRUD。
+ *
+ * <p>手工新增走 {@link #create}，source = MANUAL；
+ * AI 解析批量落库走 {@link #createAi}，source = AI，便于 undo 时全量回滚。
+ */
 @Service
 @RequiredArgsConstructor
 public class ScheduleServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> implements ScheduleService {
 
+    /** 课表来源：手工创建。 */
     private static final String SOURCE_MANUAL = "MANUAL";
+
+    /** 课表来源：AI 解析批量落库。 */
     private static final String SOURCE_AI = "AI";
 
     private final KlassMapper klassMapper;
@@ -79,6 +88,7 @@ public class ScheduleServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> i
         return rowToVO(row);
     }
 
+    /** create / createAi 的共享落库逻辑：先校验再插入，返回带 join 信息的 VO。 */
     private ScheduleVO saveSchedule(long userId, ScheduleRequest request, String source) {
         validate(userId, request);
         Schedule schedule = new Schedule();
@@ -93,6 +103,7 @@ public class ScheduleServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> i
         return getByUser(userId, schedule.getId());
     }
 
+    /** 校验时间合法 + 班级归属当前用户。结束时间必须晚于开始时间（DB CHECK 也保证）。 */
     private void validate(long userId, ScheduleRequest request) {
         if (!request.getEndTime().isAfter(request.getStartTime())) {
             throw new BizException(ErrorCode.BAD_REQUEST, "结束时间必须晚于开始时间");

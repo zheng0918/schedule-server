@@ -1,61 +1,143 @@
+# =============================================================================
+# Schedule-Server Spring Boot 主配置
+#
+# 约定：
+#   - 所有值优先来自环境变量；冒号后的字面值仅作为本地 / dev 默认。
+#   - 任何凭证（数据库密码、微信 secret、DeepSeek key、JWT secret）上线时一律走环境变量覆盖。
+#   - 字符串中冒号、引号需要小心，否则会被 YAML 解析器误判。
+# =============================================================================
+
 server:
+  # 监听端口。容器化部署可由 PORT 环境变量覆盖（这里没暴露环境变量是因为还没接入容器编排）。
   port: 8080
   servlet:
+    # 全局 URL 前缀，所有 Controller 实际路径 = /api + Controller@RequestMapping。
     context-path: /api
 
 spring:
   application:
+    # 应用名，日志 / 监控里的标识。
     name: schedule-server
+
   datasource:
+    # 公网 PG 实例。schedule 库与其它项目共用 public schema，参见 V3 / V4 迁移文件。
     url: "${DB_URL:jdbc:postgresql://81.70.235.39:54321/schedule}"
     username: "${DB_USERNAME:xxer}"
     password: "${DB_PASSWORD:ziyoudian996++}"
     driver-class-name: org.postgresql.Driver
+    hikari:
+      # 公网 DB 保活：远端 NAT / 防火墙通常会回收 5-15 分钟的闲置 TCP，
+      # 不加这些参数时 Hikari 会拿到死连接，第一次请求踩到 30s 超时 + 500。
+      keepalive-time: 30000        # 30s 主动 ping 一次
+      max-lifetime: 1740000        # 29 min 主动重建连接（要 < 服务器 / NAT 闲置超时）
+      connection-test-query: SELECT 1
+
   flyway:
+    # 启用 Flyway，应用启动时自动跑 db/migration 下的 V*.sql。
     enabled: true
     locations: classpath:db/migration
-    # 当前 schedule 库与其它项目共用 public schema（存在无关表如 dwd_gl_ry_xffyxx）。
-    # baseline 在 v0：与现有非空 schema 共存，再按序执行 V1/V2，不影响他人的表。
+    # 当前 schedule 库与其它项目共用 public schema。
+    # baseline 在 v0：与现有非空 schema 共存，再按序执行 V1/V2/V3/V4，不影响他人的表。
     baseline-on-migrate: true
     baseline-version: 0
+
   data:
     redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
+      # 远端 Redis（缓存 access_token / JWT 黑名单 / AI 撤销快照）。
+      # 不可用时业务层有降级路径（jwt 黑名单失效 / token 进程内缓存 / AI 快照丢失）。
+      host: ${REDIS_HOST:81.70.235.39}
+      port: ${REDIS_PORT:6380}
       timeout: 3000ms
+
   jackson:
+    # 序列化 / 反序列化策略。
+    # default-property-inclusion=non_null —— null 字段不写入 JSON，减少响应体积。
+    # write-dates-as-timestamps=false —— 日期 / 时间用 ISO 字符串而非纪元秒，便于前端直接展示。
     default-property-inclusion: non_null
     serialization:
       write-dates-as-timestamps: false
 
+# =============================================================================
+# MyBatis-Plus 全局配置
+# =============================================================================
 mybatis-plus:
   configuration:
+    # 自动把下划线列名（如 user_id）映射到驼峰字段（userId）。
     map-underscore-to-camel-case: true
+    # 用 SLF4J 输出 MyBatis SQL 日志，便于和应用日志统一格式。
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
   global-config:
     db-config:
+      # 主键策略：依赖 DB 自增（BIGSERIAL）。
       id-type: AUTO
+      # 逻辑删除字段名 + 删除值。当前实体没启用 @TableLogic，留作未来扩展。
       logic-delete-field: deleted
       logic-delete-value: 1
       logic-not-delete-value: 0
+  # XML Mapper 位置（当前主要用注解 SQL，XML 留空即可）。
   mapper-locations: classpath*:mapper/*.xml
 
+# =============================================================================
+# JWT 配置
+# =============================================================================
 jwt:
-  secret: ${JWT_SECRET:dev_only_jwt_secret_must_be_at_least_32_bytes_long}
+  # 生产环境强烈建议通过环境变量 JWT_SECRET 覆盖。下面是本项目随机生成的 256-bit 强密钥，
+  # 仅作为内置默认值；任何人拿到这串都能伪造 token，公网部署必须替换。
+  secret: ${JWT_SECRET:f3b8a17c92d4e6510bf72a85d3c91046e8f5b27d09a4c613e7d8b052a6f9314c}
+  # JWT 过期时长（秒）。默认 7 天，匹配小程序"本周课表"使用场景。
   expire-seconds: 604800
 
-# TODO: 接入真实微信小程序凭证（appid / secret）。当前为占位，登录接口走 demo 逻辑（见 AuthServiceImpl.login）。
-wx:
-  appid: ${WX_APPID:placeholder}
-  secret: ${WX_SECRET:placeholder}
-  jscode2session-url: https://api.weixin.qq.com/sns/jscode2session
+# =============================================================================
+# 调试旁路开关
+# =============================================================================
+auth:
+  # 调试用旁路：开启后 /api/auth/demo-login 可直接以指定 userId 颁发 JWT，跳过微信登录。
+  # 用途：本地调试以种子用户 1001 / 1002 登录，体验现成课表 / 统计 / AI 数据。
+  # 生产环境必须保持 false，否则任何人拿 userId 就能登录任意账号。
+  demo-login:
+    enabled: ${AUTH_DEMO_LOGIN_ENABLED:false}
 
-# TODO: 接入真实 DeepSeek API Key。当前 AiServiceImpl.parse 走关键字匹配 demo，未实际调用模型。
+# =============================================================================
+# 微信小程序凭证 & 端点
+# =============================================================================
+wx:
+  # 小程序 AppID / Secret，绝对不能在响应体或日志输出。
+  appid: ${WX_APPID:wx1e2b1db7d1ad2a39}
+  secret: ${WX_SECRET:9b880fa8258d41f71781f9f40b6bef93}
+  # 默认指向微信官方域名；私有部署 / 代理可由环境变量覆盖。
+  jscode2session-url: https://api.weixin.qq.com/sns/jscode2session
+  access-token-url: https://api.weixin.qq.com/cgi-bin/token
+  subscribe-send-url: https://api.weixin.qq.com/cgi-bin/message/subscribe/send
+  # 跳转的小程序版本：developer（开发版）/ trial（体验版）/ formal（正式版）。
+  miniprogram-state: ${WX_MINIPROGRAM_STATE:developer}
+
+# =============================================================================
+# DeepSeek（AI 解析）
+# =============================================================================
 ai:
   deepseek:
+    # OpenAI 兼容协议，base-url 不含路径。
     base-url: https://api.deepseek.com
-    api-key: ${DEEPSEEK_API_KEY:placeholder}
+    # API Key（sk-...），绝不能输出到日志 / 响应体。
+    api-key: ${DEEPSEEK_API_KEY:sk-3910cd1bb17a447fb477f54f36654d78}
+    # 模型与采样参数：课表解析要求确定性输出，temperature 取较低值。
     model: deepseek-chat
     temperature: 0.2
+    # 请求超时（毫秒）；连接超时另取 min(timeout, 10s)。
     timeout-ms: 30000
+    # 失败重试次数（不含首次）。最终最多请求 max-retries + 1 次。
     max-retries: 2
+
+# =============================================================================
+# 订阅消息扫描配置
+# =============================================================================
+notify:
+  reminder:
+    # 微信订阅消息模板：日程时间(date4) + 班级(thing1) + 地点(thing10) + 提醒内容(thing2)。
+    template-id: ${WX_TEMPLATE_ID:oqga5L5tSyMm57XZL_zEWSglrqWjmc-arBrEedMj9ew}
+    # 点击订阅消息跳转到的小程序页面。
+    page: pages/index/index
+    # thing2 文案模板，渲染后按 20 字截断。占位符 {time} / {campus} / {klass}。
+    content-template: "明日 {time} 在 {campus} 有 {klass} 的课"
+    # 扫描发送 cron（6 字段：秒 分 时 日 月 星期）。默认每日 20:00，可改为 0 0 21 * * * 等。
+    cron: "0 0 20 * * *"
