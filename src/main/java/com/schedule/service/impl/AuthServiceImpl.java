@@ -12,6 +12,8 @@ import com.schedule.mapper.UserMapper;
 import com.schedule.service.AuthService;
 import com.schedule.vo.LoginVO;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -28,6 +30,8 @@ import java.time.Duration;
 @Service
 @RequiredArgsConstructor
 public class AuthServiceImpl extends ServiceImpl<UserMapper, User> implements AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthServiceImpl.class);
 
     private final JwtUtil jwt;
     private final StringRedisTemplate redis;
@@ -48,13 +52,17 @@ public class AuthServiceImpl extends ServiceImpl<UserMapper, User> implements Au
             String avatarUrl = request.getAvatarUrl();
             user.setAvatarUrl(avatarUrl == null ? "" : avatarUrl);
             save(user);
+            // 仅记录 userId，绝不记录 openid 明文（敏感身份字段）。
+            log.info("login: 新用户注册 userId={}", user.getId());
         } else if (user.getUnionid() == null && session.unionid() != null) {
             // 老用户首次拿到 unionid 时回填，方便后续多平台打通。
             user.setUnionid(session.unionid());
             updateById(user);
+            log.info("login: 老用户回填 unionid userId={}", user.getId());
         }
 
         String token = jwt.issue(user.getId());
+        log.info("login: 登录成功 userId={}", user.getId());
         LoginVO.UserInfo userInfo = new LoginVO.UserInfo(user.getId(), user.getNickname(), user.getAvatarUrl());
         return new LoginVO(token, jwt.getExpireSeconds(), userInfo);
     }
@@ -65,6 +73,8 @@ public class AuthServiceImpl extends ServiceImpl<UserMapper, User> implements Au
         if (user == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "用户不存在");
         }
+        // dev 旁路登录，生产环境应保持关闭；记一条 ERROR 以便在日志中醒目发现是否被误开（属不合规调用）。
+        log.error("demoLogin: 旁路登录被调用 userId={}（生产环境不应出现）", userId);
         String token = jwt.issue(user.getId());
         LoginVO.UserInfo userInfo = new LoginVO.UserInfo(user.getId(), user.getNickname(), user.getAvatarUrl());
         return new LoginVO(token, jwt.getExpireSeconds(), userInfo);
@@ -79,7 +89,10 @@ public class AuthServiceImpl extends ServiceImpl<UserMapper, User> implements Au
         }
         try {
             redis.opsForValue().set("auth:jwt:blacklist:" + parsed.jti(), "1", Duration.ofMillis(remainMs));
-        } catch (RedisConnectionFailureException ignored) {
+            log.info("logout: 登出成功 userId={}", parsed.userId());
+        } catch (RedisConnectionFailureException e) {
+            // Redis 不可用：黑名单写不进，token 在自然过期前仍有效，属可接受降级。
+            log.error("logout: Redis 不可用，黑名单未写入 userId={}，token 将在自然过期前仍有效", parsed.userId(), e);
         }
     }
 }

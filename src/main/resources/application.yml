@@ -47,6 +47,10 @@ spring:
       # 不可用时业务层有降级路径（jwt 黑名单失效 / token 进程内缓存 / AI 快照丢失）。
       host: ${REDIS_HOST:81.70.235.39}
       port: ${REDIS_PORT:6380}
+      # 该 Redis 实例开启了 ACL 认证，缺凭证会被拒：NOAUTH HELLO must be called with the client already authenticated。
+      # username / password 均为凭证：绝不能输出到日志 / 响应体；上线一律走环境变量覆盖，冒号后字面值仅作本地默认。
+      username: ${REDIS_USERNAME:xxer}
+      password: ${REDIS_PASSWORD:ziyoudian996++}
       timeout: 3000ms
 
   jackson:
@@ -56,6 +60,19 @@ spring:
     default-property-inclusion: non_null
     serialization:
       write-dates-as-timestamps: false
+
+# =============================================================================
+# 日志
+#   - appender / 滚动策略 / profile 装配由 logback-spring.xml 主导（控制台 + 文件 + error 单独文件）。
+#   - 这里只做日志级别覆盖入口：排障时把 com.schedule 调成 DEBUG 即可，无需改 logback。
+#   - 落盘目录由环境变量 LOG_PATH 控制（见 logback-spring.xml），生产用 prod profile。
+# =============================================================================
+logging:
+  level:
+    # 根级别：默认 INFO，避免第三方框架 DEBUG 噪音。
+    root: info
+    # 业务包级别：排障时可临时调 DEBUG（建议用环境变量 LOGGING_LEVEL_COM_SCHEDULE 覆盖，避免改配置上线）。
+    com.schedule: info
 
 # =============================================================================
 # MyBatis-Plus 全局配置

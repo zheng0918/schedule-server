@@ -8,6 +8,8 @@ import com.schedule.entity.User;
 import com.schedule.mapper.UserMapper;
 import com.schedule.service.UserService;
 import com.schedule.vo.UserVO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +22,8 @@ import java.time.LocalDateTime;
  */
 @Service
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements UserService {
+
+    private static final Logger log = LoggerFactory.getLogger(UserServiceImpl.class);
 
     @Override
     public UserVO me(long userId) {
@@ -45,6 +49,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         if (dirty) {
             exists.setUpdatedAt(LocalDateTime.now());
             updateById(exists);
+            // 只记录哪些字段被改，不记录手机号等字段值。
+            log.info("user updated userId={} nickname={} avatar={} phone={}",
+                userId,
+                request.getNickname() != null,
+                request.getAvatarUrl() != null,
+                request.getPhone() != null);
         }
         return me(userId);
     }

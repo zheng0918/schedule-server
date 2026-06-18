@@ -12,6 +12,8 @@ import com.schedule.mapper.KlassMapper;
 import com.schedule.service.CampusService;
 import com.schedule.vo.CampusVO;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +29,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class CampusServiceImpl extends ServiceImpl<CampusMapper, Campus> implements CampusService {
+
+    private static final Logger log = LoggerFactory.getLogger(CampusServiceImpl.class);
 
     private final KlassMapper klassMapper;
 
@@ -50,8 +54,10 @@ public class CampusServiceImpl extends ServiceImpl<CampusMapper, Campus> impleme
             save(campus);
         } catch (DuplicateKeyException e) {
             // 同用户重名：由 DB 唯一键兜底，翻译为业务错误码。
+            log.error("campus create 重名 userId={} name={}", userId, campus.getName());
             throw new BizException(ErrorCode.NAME_DUPLICATE);
         }
+        log.info("campus created userId={} campusId={}", userId, campus.getId());
         return getByUser(userId, campus.getId());
     }
 
@@ -65,8 +71,10 @@ public class CampusServiceImpl extends ServiceImpl<CampusMapper, Campus> impleme
         try {
             updateById(exists);
         } catch (DuplicateKeyException e) {
+            log.error("campus update 重名 userId={} campusId={} name={}", userId, id, exists.getName());
             throw new BizException(ErrorCode.NAME_DUPLICATE);
         }
+        log.info("campus updated userId={} campusId={}", userId, id);
         return getByUser(userId, id);
     }
 
@@ -77,9 +85,11 @@ public class CampusServiceImpl extends ServiceImpl<CampusMapper, Campus> impleme
         // 校区下仍有班级则禁删；前端需先把班级迁走或删掉。
         long inUse = klassMapper.selectCount(Wrappers.<Klass>lambdaQuery().eq(Klass::getCampusId, id));
         if (inUse > 0) {
+            log.error("campus delete 被拒：仍有班级 userId={} campusId={} klassCount={}", userId, id, inUse);
             throw new BizException(ErrorCode.CAMPUS_IN_USE);
         }
         removeById(id);
+        log.info("campus deleted userId={} campusId={}", userId, id);
     }
 
     @Override

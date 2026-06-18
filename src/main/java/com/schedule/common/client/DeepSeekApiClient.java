@@ -92,7 +92,7 @@ public class DeepSeekApiClient {
                 return objectMapper.readTree(content);
             } catch (Exception e) {
                 last = e;
-                log.warn("deepseek call failed (attempt {}/{}): {}", i + 1, maxAttempts, e.toString());
+                log.error("deepseek call failed (attempt {}/{})", i + 1, maxAttempts, e);
             }
         }
         log.error("deepseek call exhausted retries", last);

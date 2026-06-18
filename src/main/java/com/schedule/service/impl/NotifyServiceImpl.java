@@ -48,6 +48,7 @@ public class NotifyServiceImpl
             .eq(NotifySubscription::getUserId, userId)
             .eq(NotifySubscription::getTemplateId, request.getTemplateId()), false);
         int quota = row == null || row.getQuota() == null ? 0 : row.getQuota();
+        log.info("notify subscribe userId={} quota={}", userId, quota);
         return new SubscribeVO(request.getTemplateId(), quota);
     }
 
@@ -64,7 +65,7 @@ public class NotifyServiceImpl
     public void scanAndSend() {
         String templateId = notifyCfg.getTemplateId();
         if (templateId == null || templateId.isBlank()) {
-            log.warn("notify.reminder.template-id 未配置，跳过订阅消息扫描");
+            log.error("notify.reminder.template-id 未配置，跳过订阅消息扫描");
             return;
         }
         LocalDate target = LocalDate.now().plusDays(1);
@@ -75,16 +76,25 @@ public class NotifyServiceImpl
         }
         log.info("notify scan: 目标日期 {} 待发提醒 {} 条", target, rows.size());
 
+        int sent = 0;
+        int failed = 0;
         for (NotifySubscriptionMapper.ReminderRow row : rows) {
             try {
-                sendOne(row, templateId);
+                if (sendOne(row, templateId)) {
+                    sent++;
+                } else {
+                    failed++;
+                }
             } catch (Exception e) {
-                log.warn("notify send failed for user {}: {}", row.userId(), e.toString());
+                failed++;
+                log.error("notify send failed userId={}", row.userId(), e);
             }
         }
+        log.info("notify scan 完成: 目标日期 {} 共 {} 条，成功 {}，失败 {}", target, rows.size(), sent, failed);
     }
 
-    private void sendOne(NotifySubscriptionMapper.ReminderRow row, String templateId) {
+    /** 发送单条提醒；成功返回 true，微信侧失败返回 false。 */
+    private boolean sendOne(NotifySubscriptionMapper.ReminderRow row, String templateId) {
         Map<String, Object> data = buildTemplateData(row);
         WxApiClient.SendResult result = wxApi.sendSubscribeMessage(
             row.openid(), templateId, notifyCfg.getPage(), data);
@@ -94,9 +104,10 @@ public class NotifyServiceImpl
                 .gt(NotifySubscription::getQuota, 0)
                 .setSql("quota = quota - 1")
                 .update();
-            log.info("notify sent: user={} openid={} quota={}->{}",
-                row.userId(), row.openid(), row.quota(), row.quota() - 1);
-            return;
+            // 不记录 openid 明文，仅记录 userId 与 quota 变化。
+            log.info("notify sent: user={} quota={}->{}",
+                row.userId(), row.quota(), row.quota() - 1);
+            return true;
         }
         // 43101 用户拒收 / 40037 模板不存在 / 41030 page 非法 → 把 quota 清零避免反复重试。
         if (result.errcode() == 43101 || result.errcode() == 40037 || result.errcode() == 41030) {
@@ -104,12 +115,13 @@ public class NotifyServiceImpl
                 .eq(NotifySubscription::getId, row.subscriptionId())
                 .set(NotifySubscription::getQuota, 0)
                 .update();
-            log.warn("notify zero quota: user={} errcode={} errmsg={}",
+            log.error("notify zero quota: user={} errcode={} errmsg={}",
                 row.userId(), result.errcode(), result.errmsg());
         } else {
-            log.warn("notify send transient error: user={} errcode={} errmsg={}",
+            log.error("notify send transient error: user={} errcode={} errmsg={}",
                 row.userId(), result.errcode(), result.errmsg());
         }
+        return false;
     }
 
     private Map<String, Object> buildTemplateData(NotifySubscriptionMapper.ReminderRow row) {

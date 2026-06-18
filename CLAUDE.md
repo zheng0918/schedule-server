@@ -28,7 +28,8 @@
 1. [`.claude/rules/java-backend-mybatis-plus.md`](./.claude/rules/java-backend-mybatis-plus.md) — 技术栈与目录结构强约束
 2. [`.claude/rules/backend-code-generation.md`](./.claude/rules/backend-code-generation.md) — 代码生成规则
 3. [`.claude/rules/backend-comments.md`](./.claude/rules/backend-comments.md) — 注释规范（类 / 方法 / 字段 / SQL / DDL / 配置）
-4. [`.claude/rules/backend-validation.md`](./.claude/rules/backend-validation.md) — 生成后必须执行的校验
+4. [`.claude/rules/backend-logging.md`](./.claude/rules/backend-logging.md) — 日志规范（logback / traceId / 访问日志 / 分层职责 / 级别 / 脱敏）
+5. [`.claude/rules/backend-validation.md`](./.claude/rules/backend-validation.md) — 生成后必须执行的校验
 
 冲突解决顺序：**用户明确指令 > spec 文档 > 本 CLAUDE.md > `.claude/rules/` 规则文档 > 默认行为**。
 
@@ -69,6 +70,7 @@
   - 禁止项扫描（JPA/Hibernate 等关键字）
   - 必须项检查（`BaseMapper`、`IService`、`@MapperScan` 等）
   - **注释覆盖检查**（依据 [`.claude/rules/backend-comments.md`](./.claude/rules/backend-comments.md)：类 / public 方法 / 实体字段 / 自定义 SQL / 新增表的 PG `COMMENT ON` / yml 凭证项等都必须有注释）
+  - **日志覆盖检查**（依据 [`.claude/rules/backend-logging.md`](./.claude/rules/backend-logging.md)：`logback-spring.xml` 存在、traceId、写操作/外部调用日志、禁止 `System.out`/`printStackTrace`、敏感字段不落日志）
 - 校验未通过禁止结束任务
 
 ### 4.3 冲突处理

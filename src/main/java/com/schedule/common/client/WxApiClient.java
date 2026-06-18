@@ -63,8 +63,8 @@ public class WxApiClient {
     public Jscode2SessionResult jscode2session(String code) {
         String jsCode = code == null ? "" : code.trim();
         if (isObviouslyInvalidCode(jsCode)) {
-            log.warn("jscode2session rejected invalid local code appid={} codeLength={} codeHash={}",
-                wx.getAppid(), jsCode.length(), codeHash(jsCode));
+            log.error("jscode2session rejected invalid local code codeLength={} codeHash={}",
+                jsCode.length(), codeHash(jsCode));
             throw new BizException(ErrorCode.BAD_REQUEST, "微信登录失败：code 无效");
         }
 
@@ -81,7 +81,7 @@ public class WxApiClient {
         try {
             body = restClient().get().uri(url).retrieve().body(String.class);
         } catch (Exception e) {
-            log.warn("jscode2session http error", e);
+            log.error("jscode2session http error", e);
             throw new BizException(ErrorCode.BAD_REQUEST, "微信登录失败：网络错误");
         }
         JsonNode node = readTree(body);
@@ -89,8 +89,8 @@ public class WxApiClient {
         if (errcode != 0) {
             // 常见 errcode：40029 invalid code / 45011 frequency limit / 40226 high risk user。
             String errmsg = node.path("errmsg").asText("");
-            log.warn("jscode2session errcode={} errmsg={} appid={} codeLength={} codeHash={}",
-                errcode, errmsg, wx.getAppid(), jsCode.length(), codeHash(jsCode));
+            log.error("jscode2session errcode={} errmsg={} codeLength={} codeHash={}",
+                errcode, errmsg, jsCode.length(), codeHash(jsCode));
             throw new BizException(ErrorCode.BAD_REQUEST, "微信登录失败：" + errcode);
         }
         String openid = node.path("openid").asText(null);
@@ -114,8 +114,9 @@ public class WxApiClient {
             if (cached != null && !cached.isEmpty()) {
                 return cached;
             }
-        } catch (RedisConnectionFailureException ignored) {
+        } catch (RedisConnectionFailureException e) {
             // Redis 拿不到时尝试进程内缓存，避免单点拖垮整个订阅消息任务。
+            log.error("get access_token：Redis 不可用，回落进程内缓存", e);
             CachedToken local = localTokenFallback.get();
             if (local != null && local.expiresAtMs > System.currentTimeMillis()) {
                 return local.token;
@@ -133,13 +134,13 @@ public class WxApiClient {
         try {
             body = restClient().get().uri(url).retrieve().body(String.class);
         } catch (Exception e) {
-            log.warn("get access_token http error", e);
+            log.error("get access_token http error", e);
             throw new BizException(ErrorCode.INTERNAL, "微信 access_token 获取失败");
         }
         JsonNode node = readTree(body);
         int errcode = node.path("errcode").asInt(0);
         if (errcode != 0) {
-            log.warn("get access_token errcode={} errmsg={}", errcode, node.path("errmsg").asText(""));
+            log.error("get access_token errcode={} errmsg={}", errcode, node.path("errmsg").asText(""));
             throw new BizException(ErrorCode.INTERNAL, "微信 access_token 获取失败：" + errcode);
         }
         String token = node.path("access_token").asText(null);
@@ -151,8 +152,9 @@ public class WxApiClient {
         long ttl = Math.max(60, expiresIn - 200);
         try {
             redis.opsForValue().set(cacheKey, token, Duration.ofSeconds(ttl));
-        } catch (RedisConnectionFailureException ignored) {
+        } catch (RedisConnectionFailureException e) {
             // Redis 写失败不算致命错误；回落进程内缓存即可。
+            log.error("get access_token：Redis 写入失败，仅回落进程内缓存", e);
         }
         localTokenFallback.set(new CachedToken(token, System.currentTimeMillis() + ttl * 1000L));
         return token;
@@ -199,7 +201,7 @@ public class WxApiClient {
                 .retrieve()
                 .body(String.class);
         } catch (Exception e) {
-            log.warn("subscribeMessage.send http error", e);
+            log.error("subscribeMessage.send http error", e);
             return new SendResult(false, -1, e.getMessage());
         }
         JsonNode node = readTree(body);
@@ -212,7 +214,8 @@ public class WxApiClient {
         if ((errcode == 40001 || errcode == 42001) && allowRetry) {
             try {
                 redis.delete("wx:access_token:" + wx.getAppid());
-            } catch (RedisConnectionFailureException ignored) {
+            } catch (RedisConnectionFailureException e) {
+                log.error("subscribeMessage.send：刷新 access_token 时 Redis 删除失败，仅清进程内缓存", e);
             }
             localTokenFallback.set(null);
             return doSendSubscribeMessage(openid, templateId, page, data, false);
@@ -225,6 +228,7 @@ public class WxApiClient {
         try {
             return objectMapper.readTree(body == null ? "{}" : body);
         } catch (Exception e) {
+            log.error("微信响应解析失败", e);
             throw new BizException(ErrorCode.INTERNAL, "微信响应解析失败");
         }
     }

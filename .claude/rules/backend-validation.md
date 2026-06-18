@@ -176,20 +176,81 @@ grep -nE "(secret|password|api-key|apiKey|appid)" src/main/resources/application
 
 ---
 
-## 5. 校验执行流程（强制顺序）
+## 5. 日志覆盖检查（依据 [`backend-logging.md`](./backend-logging.md)）
+
+> 日志是线上排障的唯一现场，与代码并行的硬约束。本节脚本兜底常见违规，复杂判断（级别是否合理、是否漏打关键节点）由人工 / Code Review 把关。
+
+### 5.1 必须项
+
+| 检查项 | 要求 |
+|---|---|
+| logback 配置 | `src/main/resources/logback-spring.xml` 必须存在，且含文件滚动 appender、`%X{traceId}`、`<springProfile>` 装配 |
+| traceId | 必须有 `OncePerRequestFilter` 写入 `MDC` 的 traceId 实现（本项目 `config/TraceIdFilter`），且 `finally` 中清理 MDC |
+| 访问日志 | 请求进 / 出有统一日志（method / path / status / 耗时） |
+| 写操作日志 | `service/impl/` 写方法（create / update / delete / 批量 / 状态流转）有 INFO 结果日志 |
+| 外部调用日志 | `common/client/` 调用失败 / errcode 非 0 / 降级有 WARN/ERROR |
+| Logger 风格 | 统一手写 `LoggerFactory`，**不得**出现 Lombok `@Slf4j` |
+
+### 5.2 禁止项（出现即失败）
+
+| 命中 | 原因 |
+|---|---|
+| `System.out.println` / `System.err.println` | 必须用 SLF4J，禁止直接打标准输出 |
+| `printStackTrace()` | 丢失日志上下文与堆栈归集，必须 `log.error("...", e)` |
+| `log.warn(` / `log.debug(` | 本项目仅 INFO / ERROR 两级（见 [`backend-logging.md`](./backend-logging.md) §4）；catch / 校验失败 / 不合规一律 ERROR |
+| 日志中出现 `openid` / `token` / `secret` / `api-key` / 手机号明文 | 敏感字段泄露（见 [`backend-logging.md`](./backend-logging.md) §5） |
+| `@Slf4j` | 本项目统一手写 Logger，禁止混用 |
+
+### 5.3 推荐扫描命令（Windows PowerShell）
+
+```powershell
+# 1) logback 配置存在性
+if (Test-Path src\main\resources\logback-spring.xml) { "OK   : logback-spring.xml" } else { "MISS : logback-spring.xml" }
+
+# 2) 禁止项：System.out / System.err / printStackTrace / @Slf4j / log.warn / log.debug（应为空）
+Get-ChildItem -Recurse -Path src\main\java\com\schedule -Include *.java |
+  Select-String -Pattern "System\.out\.print|System\.err\.print|printStackTrace\(|@Slf4j|log\.warn\(|log\.debug\("
+
+# 3) 敏感字段疑似明文落日志（人工复核每条命中：是否为脱敏后的值）
+Get-ChildItem -Recurse -Path src\main\java\com\schedule -Include *.java |
+  Select-String -Pattern 'log\.(info|warn|error|debug).*(openid|secret|api-?key|accessToken|refreshToken|password)'
+
+# 4) ServiceImpl 写方法是否漏打日志（人工抽查：命中文件应在 save/update/remove 后有 log）
+Get-ChildItem -Recurse -Path src\main\java\com\schedule\service\impl -Include *.java |
+  Select-String -Pattern "LoggerFactory\.getLogger" -List |
+  ForEach-Object { "HAS logger: $($_.Path)" }
+```
+
+### 5.4 推荐扫描命令（Linux / macOS / Git Bash）
+
+```bash
+# 1) logback 配置存在
+test -f src/main/resources/logback-spring.xml && echo "OK logback" || echo "MISS logback"
+
+# 2) 禁止项（应为空）
+grep -RInE "System\.(out|err)\.print|printStackTrace\(|@Slf4j|log\.warn\(|log\.debug\(" src/main/java/com/schedule
+
+# 3) 敏感字段疑似明文落日志（人工复核）
+grep -RInE "log\.(info|warn|error|debug).*(openid|secret|api-?key|accessToken|refreshToken|password)" src/main/java/com/schedule
+```
+
+---
+
+## 6. 校验执行流程（强制顺序）
 
 1. **执行第 3 节的禁止项扫描**——如有命中：**立即停止**，回到代码生成阶段修复后再来
 2. **执行第 3 节的必须项扫描**——任何一项未命中：补齐缺失代码或目录
 3. **执行 Controller 误注入 Mapper 扫描**——若命中：将 Mapper 注入下沉至 ServiceImpl
 4. **执行敏感字段扫描**——若 VO 中命中：移除字段或改用脱敏字段
 5. **执行第 4 节的注释覆盖扫描**——任何缺失：按 [`backend-comments.md`](./backend-comments.md) 补齐后重跑
-6. **执行目录存在性检查**——缺目录则补建
-7. **执行 `mvn -q -DskipTests compile`**（推荐）确保编译通过
-8. 全部通过后再向用户汇报"已完成"
+6. **执行第 5 节的日志覆盖扫描**——禁止项命中或敏感字段落日志：按 [`backend-logging.md`](./backend-logging.md) 修复后重跑
+7. **执行目录存在性检查**——缺目录则补建
+8. **执行 `mvn -q -DskipTests compile`**（推荐）确保编译通过
+9. 全部通过后再向用户汇报"已完成"
 
 ---
 
-## 6. 校验失败处理
+## 7. 校验失败处理
 
 - **禁止**通过删除 / 屏蔽 / 注释代码绕过校验
 - **禁止**为通过校验而在 VO 中重命名敏感字段（如 `password` → `pwd`），必须实际剔除

@@ -14,6 +14,8 @@ import com.schedule.mapper.ScheduleMapper;
 import com.schedule.service.KlassService;
 import com.schedule.vo.KlassVO;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +31,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class KlassServiceImpl extends ServiceImpl<KlassMapper, Klass> implements KlassService {
+
+    private static final Logger log = LoggerFactory.getLogger(KlassServiceImpl.class);
 
     private final CampusMapper campusMapper;
     private final ScheduleMapper scheduleMapper;
@@ -54,8 +58,10 @@ public class KlassServiceImpl extends ServiceImpl<KlassMapper, Klass> implements
         try {
             save(klass);
         } catch (DuplicateKeyException e) {
+            log.error("klass create 重名 userId={} name={}", userId, klass.getName());
             throw new BizException(ErrorCode.NAME_DUPLICATE);
         }
+        log.info("klass created userId={} klassId={} campusId={}", userId, klass.getId(), klass.getCampusId());
         return getByUser(userId, klass.getId());
     }
 
@@ -72,8 +78,10 @@ public class KlassServiceImpl extends ServiceImpl<KlassMapper, Klass> implements
         try {
             updateById(exists);
         } catch (DuplicateKeyException e) {
+            log.error("klass update 重名 userId={} klassId={} name={}", userId, id, exists.getName());
             throw new BizException(ErrorCode.NAME_DUPLICATE);
         }
+        log.info("klass updated userId={} klassId={}", userId, id);
         return getByUser(userId, id);
     }
 
@@ -84,9 +92,11 @@ public class KlassServiceImpl extends ServiceImpl<KlassMapper, Klass> implements
         // 班级下仍有 schedule 时禁删；前端要么改课表的班级，要么先删 schedule。
         long inUse = scheduleMapper.selectCount(Wrappers.<Schedule>lambdaQuery().eq(Schedule::getKlassId, id));
         if (inUse > 0) {
+            log.error("klass delete 被拒：仍有课表 userId={} klassId={} scheduleCount={}", userId, id, inUse);
             throw new BizException(ErrorCode.KLASS_IN_USE);
         }
         removeById(id);
+        log.info("klass deleted userId={} klassId={}", userId, id);
     }
 
     @Override

@@ -7,6 +7,8 @@ import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import lombok.Getter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
@@ -26,6 +28,8 @@ import java.util.UUID;
  * <p>不持有 Spring 注解：由 {@code AuthConfig} 显式 new 出 Bean，方便单元测试直接 new。
  */
 public class JwtUtil {
+
+    private static final Logger log = LoggerFactory.getLogger(JwtUtil.class);
 
     /** 由密钥字符串派生的 SecretKey，jjwt 据此选择 HS256/HS384/HS512。 */
     private final SecretKey key;
@@ -62,6 +66,8 @@ public class JwtUtil {
             Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
             return new Parsed(Long.parseLong(claims.getSubject()), claims.getId(), claims.getExpiration().getTime());
         } catch (JwtException | IllegalArgumentException e) {
+            // token 无效 / 过期属鉴权校验失败，按项目策略统一记 ERROR（异常 message 不含 token 明文）。
+            log.error("jwt 解析失败（token 无效或已过期）", e);
             throw new BizException(ErrorCode.UNAUTHORIZED);
         }
     }

@@ -25,6 +25,8 @@ import com.schedule.vo.AiApplyVO;
 import com.schedule.vo.AiParseVO;
 import com.schedule.vo.AiUndoVO;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -45,6 +47,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> implements AiService {
+
+    private static final Logger log = LoggerFactory.getLogger(AiServiceImpl.class);
 
     private static final String SYSTEM_PROMPT = """
         你是一个课表解析助手，从教师口述/文字中识别课程安排，返回严格 JSON。
@@ -87,6 +91,8 @@ public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> impleme
         if (text == null || text.isBlank()) {
             throw new BizException(ErrorCode.BAD_REQUEST, "解析文本不能为空");
         }
+        // 只记录文本长度，不记录原始口述内容（可能含学员姓名等个人信息）。
+        log.info("ai parse 开始 userId={} textLen={}", userId, text.length());
         List<Campus> campuses = campusMapper.selectList(Wrappers.<Campus>lambdaQuery()
             .eq(Campus::getUserId, userId));
         List<Klass> klasses = klassMapper.selectList(Wrappers.<Klass>lambdaQuery()
@@ -113,8 +119,10 @@ public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> impleme
             }
         }
         if (items.isEmpty()) {
+            log.error("ai parse 未识别到有效课程 userId={}", userId);
             throw new BizException(ErrorCode.BAD_REQUEST, "未识别到有效课程");
         }
+        log.info("ai parse 成功 userId={} itemCount={}", userId, items.size());
         return new AiParseVO(range, items, List.of());
     }
 
@@ -135,6 +143,7 @@ public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> impleme
             scheduleService.createAi(userId, schedule);
             inserted++;
         }
+        log.info("ai apply 完成 userId={} inserted={} snapshotId={}", userId, inserted, snapshotId);
         return new AiApplyVO(snapshotId, inserted, 0);
     }
 
@@ -165,8 +174,11 @@ public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> impleme
                 saveBatch(restored);
             }
             redis.delete(key);
+            log.info("ai undo 完成 userId={} restored={}", userId, snapshot.rows().size());
             return new AiUndoVO(snapshot.rows().size());
         } catch (JsonProcessingException | RedisConnectionFailureException e) {
+            // 快照解析失败或 Redis 不可用：统一按"快照已过期"处理，避免把内部异常透传前端。
+            log.error("ai undo 失败 userId={}", userId, e);
             throw new BizException(ErrorCode.SNAPSHOT_EXPIRED);
         }
     }
@@ -260,6 +272,8 @@ public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> impleme
         try {
             return LocalDate.parse(s);
         } catch (Exception e) {
+            // AI 返回的日期格式非法属解析失败，按 null 容错；按项目策略记 ERROR 便于排查模型输出。
+            log.error("ai parseDate 失败 raw={}", s, e);
             return null;
         }
     }
@@ -271,6 +285,8 @@ public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> impleme
         try {
             return LocalTime.parse(s.length() == 5 ? s : s.substring(0, 5));
         } catch (Exception e) {
+            // AI 返回的时间格式非法属解析失败，按 null 容错；按项目策略记 ERROR 便于排查模型输出。
+            log.error("ai parseTime 失败 raw={}", s, e);
             return null;
         }
     }
@@ -300,6 +316,8 @@ public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> impleme
         try {
             return new BigDecimal(node.asText());
         } catch (Exception e) {
+            // AI 返回的金额非数字属解析失败，回落默认值；按项目策略记 ERROR 便于排查模型输出。
+            log.error("ai parseDecimal 失败 raw={}", node.asText(), e);
             return fallback;
         }
     }
@@ -314,7 +332,9 @@ public class AiServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> impleme
             redis.opsForValue().set("ai:snapshot:" + userId,
                 objectMapper.writeValueAsString(new Snapshot(snapshotId, rows)),
                 Duration.ofDays(7));
-        } catch (JsonProcessingException | RedisConnectionFailureException ignored) {
+        } catch (JsonProcessingException | RedisConnectionFailureException e) {
+            // 快照写入失败（序列化异常或 Redis 不可用）：本次 apply 的 undo 将不可用，记 ERROR 便于排障。
+            log.error("ai saveSnapshot 失败，本次 undo 将不可用 userId={}", userId, e);
         }
         return snapshotId;
     }

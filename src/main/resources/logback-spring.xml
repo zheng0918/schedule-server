@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  schedule-server 日志配置。
+
+  目标：
+    - 本地 / 开发：仅控制台输出，便于即时观察（default / dev profile）。
+    - 镜像 / 生产：控制台 + 文件滚动，文件落到可挂载目录，供服务器持久化与排障（prod profile）。
+  约定：
+    - 每行日志带 %X{traceId}（由 TraceIdFilter 写入 MDC），用于串联同一请求的多条日志。
+    - 日志目录由环境变量 LOG_PATH 覆盖；镜像里指向挂载卷（如 /app/logs），本地默认 ./logs。
+    - 禁止把 openid / token / secret / 手机号等敏感字段写入日志（见 .claude/rules/backend-logging.md）。
+-->
+<configuration scan="true" scanPeriod="60 seconds">
+
+    <!-- 日志根目录：环境变量 LOG_PATH 优先，未设置时落当前工作目录下的 ./logs。 -->
+    <property name="LOG_PATH" value="${LOG_PATH:-./logs}"/>
+    <!-- 应用日志文件基名。 -->
+    <property name="LOG_FILE" value="schedule-server"/>
+    <!-- 文件输出格式：时间 级别 traceId 线程 logger - 消息。 -->
+    <property name="FILE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-}] [%thread] %logger{36} - %msg%n"/>
+    <!-- 控制台格式：带颜色，便于本地肉眼区分级别。 -->
+    <property name="CONSOLE_PATTERN"
+              value="%d{HH:mm:ss.SSS} %highlight(%-5level) [%X{traceId:-}] %cyan(%logger{36}) - %msg%n"/>
+
+    <!-- 控制台：本地开发与容器 stdout 收集都依赖它。 -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${CONSOLE_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 应用主日志文件：按天 + 单文件大小滚动。 -->
+    <appender name="APP_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_PATH}/${LOG_FILE}.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <!-- 历史文件名：日期 + 当天分片序号。 -->
+            <fileNamePattern>${LOG_PATH}/${LOG_FILE}.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <!-- 单个文件超过 50MB 触发分片。 -->
+            <maxFileSize>50MB</maxFileSize>
+            <!-- 保留 30 天。 -->
+            <maxHistory>30</maxHistory>
+            <!-- 所有历史文件总量上限，超过后删除最旧的，避免磁盘被写满。 -->
+            <totalSizeCap>2GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${FILE_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 错误日志单独文件：仅收 ERROR，方便巡检与告警接入。 -->
+    <appender name="ERROR_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_PATH}/${LOG_FILE}-error.log</file>
+        <filter class="ch.qos.logback.classic.filter.LevelFilter">
+            <level>ERROR</level>
+            <onMatch>ACCEPT</onMatch>
+            <onMismatch>DENY</onMismatch>
+        </filter>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_PATH}/${LOG_FILE}-error.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>1GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${FILE_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 第三方降噪：默认 INFO，避免框架内部日志淹没业务日志。 -->
+    <logger name="org.springframework" level="INFO"/>
+    <logger name="org.apache.ibatis" level="INFO"/>
+    <logger name="com.zaxxer.hikari" level="INFO"/>
+    <!-- MyBatis-Plus 的 SQL 日志（由 mybatis-plus.configuration.log-impl 输出），排障时可临时调 DEBUG。 -->
+    <logger name="com.schedule.mapper" level="INFO"/>
+
+    <!-- 本地 / 开发：仅控制台。 -->
+    <springProfile name="default,dev,local">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+
+    <!-- 生产 / 镜像：控制台（供容器 stdout 收集）+ 文件 + error 单独文件。 -->
+    <springProfile name="prod">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+            <appender-ref ref="APP_FILE"/>
+            <appender-ref ref="ERROR_FILE"/>
+        </root>
+    </springProfile>
+
+</configuration>

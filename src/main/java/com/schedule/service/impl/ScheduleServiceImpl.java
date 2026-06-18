@@ -12,6 +12,8 @@ import com.schedule.mapper.ScheduleMapper;
 import com.schedule.service.ScheduleService;
 import com.schedule.vo.ScheduleVO;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +29,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class ScheduleServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> implements ScheduleService {
+
+    private static final Logger log = LoggerFactory.getLogger(ScheduleServiceImpl.class);
 
     /** 课表来源：手工创建。 */
     private static final String SOURCE_MANUAL = "MANUAL";
@@ -69,6 +73,7 @@ public class ScheduleServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> i
         exists.setEndTime(request.getEndTime());
         exists.setNote(request.getNote());
         updateById(exists);
+        log.info("schedule updated userId={} scheduleId={}", userId, id);
         return getByUser(userId, id);
     }
 
@@ -77,6 +82,7 @@ public class ScheduleServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> i
     public void delete(long userId, long id) {
         requireOwned(userId, id);
         removeById(id);
+        log.info("schedule deleted userId={} scheduleId={}", userId, id);
     }
 
     @Override
@@ -100,6 +106,8 @@ public class ScheduleServiceImpl extends ServiceImpl<ScheduleMapper, Schedule> i
         schedule.setNote(request.getNote());
         schedule.setSource(source);
         save(schedule);
+        log.info("schedule created userId={} scheduleId={} klassId={} source={}",
+            userId, schedule.getId(), request.getKlassId(), source);
         return getByUser(userId, schedule.getId());
     }
 
